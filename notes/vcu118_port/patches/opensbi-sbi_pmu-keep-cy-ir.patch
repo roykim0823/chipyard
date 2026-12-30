@@ -1,8 +1,8 @@
 diff --git a/lib/sbi/sbi_pmu.c b/lib/sbi/sbi_pmu.c
-index 154dbda..f77230f 100644
+index a0f6d2f..dfa2b10 100644
 --- a/lib/sbi/sbi_pmu.c
 +++ b/lib/sbi/sbi_pmu.c
-@@ -419,12 +419,28 @@ static int pmu_ctr_stop_hw(uint32_t cidx)
+@@ -622,12 +622,28 @@ static int pmu_ctr_stop_hw(uint32_t cidx)
  	mctr_inhbt = csr_read(CSR_MCOUNTINHIBIT);
  
  	/* Make sure the counter index lies within the range and is not TM bit */
@@ -28,6 +28,6 @@ index 154dbda..f77230f 100644
  	if (!__test_bit(cidx, &mctr_inhbt)) {
  		__set_bit(cidx, &mctr_inhbt);
  		csr_write(CSR_MCOUNTINHIBIT, mctr_inhbt);
- 		return 0;
- 	} else
- 		return SBI_EALREADY_STOPPED;
+ 		if (pmu_dev && pmu_dev->hw_counter_disable_irq) {
+ 			pmu_dev->hw_counter_disable_irq(cidx);
+ 		}
