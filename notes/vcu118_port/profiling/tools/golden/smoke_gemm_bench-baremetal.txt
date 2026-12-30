@@ -1,0 +1,2 @@
+gemm_run: [{'calls': ['tiled_matmul.constprop.0'], 'rocc': 0, 'aux_rdcycle': 0, 'hook_rocc_before': [], 'ends': 1, 'ijump': 0}]
+hook tiled_matmul.constprop.0: {'rdcycle': 1, 'rocc_before': [0], 'rocc_total': 5}
