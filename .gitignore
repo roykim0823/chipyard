@@ -31,3 +31,8 @@ project/project/
 .vscode/
 tests/build/
 conda-reqs/chipyard-base.yaml.bak
+
+# Chisel/FIRRTL build artifacts
+*.fir
+*.anno.json
+generated-src/
