@@ -10,6 +10,9 @@ source $RDIR/scripts/utils.sh
 
 common_setup
 
+# Name of the submodule being updated, for the error handler
+submodule_name=""
+
 # Custom error handler function
 error_handler() {
     local exit_code=$?
@@ -167,6 +170,32 @@ set +e
 
 cd "$RDIR"
 
+# Repair submodule directories that would make the updates below fail or do nothing
+git config -f .gitmodules --get-regexp '^submodule\..*\.path$' | while read -r _ path ; do
+    [ -d "$path" ] || continue
+    if [ ! -e "$path/.git" ] ; then
+        # Not cloned yet. Importing the sbt build before this script has run (e.g. the
+        # "Import build" prompt of VS Code's Metals extension) leaves target/ directories
+        # in here, and git refuses to clone into a non-empty directory. Remove them, but
+        # only if there is nothing else.
+        if [ -n "$(ls -A "$path")" ] ; then
+            others=$(find "$path" ! -type d ! -path '*/target/*')
+            if [ -z "$others" ] ; then
+                echo "Removing generated sbt files from uninitialized submodule $path"
+                find "$path" -mindepth 1 -delete
+            else
+                echo "WARNING: $path is not initialized but contains files, so cloning it will fail:"
+                echo "$others" | head -n 5
+            fi
+        fi
+    elif [ -z "$(git -C "$path" ls-files | head -n 1)" ] && [ -z "$(find "$path" -mindepth 1 -maxdepth 1 ! -name .git)" ] ; then
+        # Cloned but never checked out, because an earlier run was interrupted. A plain
+        # update does nothing if HEAD already is the recorded commit.
+        echo "Checking out submodule $path, which an earlier run left empty"
+        git -c "submodule.$path.update=checkout" submodule update --init --force "$path" || exit 1
+    fi
+done
+
 (
     # Blocklist of submodules to initially skip:
     # - Toolchain submodules
@@ -291,7 +320,21 @@ cd "$RDIR"
     if [[ "$ENABLE_GEMMINI" -eq 1 ]] ; then
         submodule_name="generators/gemmini"
         git submodule update --init generators/gemmini || exit 1
-        git -C generators/gemmini/ submodule update --init --recursive software/gemmini-rocc-tests || exit 1
+        git -C generators/gemmini/ submodule update --init software/gemmini-rocc-tests || exit 1
+        # The pinned gemmini-rocc-tests takes rocc-software from github.com/ibm/rocc-software,
+        # which no longer exists. Upstream gemmini-rocc-tests moved to this ucb-bar copy, whose
+        # history is new, so the recorded commit cannot be checked out from it. Drop this once
+        # gemmini-rocc-tests is bumped past 0dd98db.
+        rocc_tests=generators/gemmini/software/gemmini-rocc-tests
+        git -C $rocc_tests config submodule.rocc-software.update none || exit 1
+        git -C $rocc_tests config submodule.rocc-software.ignore all || exit 1
+        git -C $rocc_tests submodule update --init --recursive || exit 1
+        if [ ! -f $rocc_tests/rocc-software/src/xcustom.h ] ; then
+            submodule_name="$rocc_tests/rocc-software"
+            rm -rf $rocc_tests/rocc-software
+            git clone https://github.com/ucb-bar/rocc-software.git $rocc_tests/rocc-software || exit 1
+            git -C $rocc_tests/rocc-software checkout -q 9492c0abd0ca04abb9cddf3737ba68232326fdae || exit 1
+        fi
     fi
 
     # Non-recursive clone

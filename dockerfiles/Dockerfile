@@ -1,85 +1,156 @@
-# Chipyard devcontainer image: installs all prerequisites (apt deps + conda) as a
-# non-root `vscode` user, but does NOT clone or build Chipyard. The Chipyard
-# source is bind-mounted from the host at /home/vscode/chipyard (e.g.
-# `docker run -v "$PWD":/home/vscode/chipyard ...`), and you run the build inside
-# the container:
-#
-#   cd ~/chipyard
-#   conda activate base
-#   ./build-setup.sh riscv-tools
-#
-# Derived from chipyard/dockerfiles/Dockerfile, with these fixes/additions:
-#   - ubuntu:24.04 (glibc 2.39) instead of 20.04; build-setup.sh auto-regenerates
-#     the conda lockfiles for sysroot_linux-64=2.39 (avoids the __isoc23_strtol
-#     link error from the stock 2.34-pinned lockfiles).
-#   - adds kmod (depmod), required by FireMarshal; the original omits it.
-#   - reuses Chipyard's own .github/scripts/install-conda.sh for conda setup.
-#   - non-root `vscode` user (uid 1000) with passwordless sudo, for devcontainer use.
-#   - does not clone Chipyard (bind-mounted from the host) and does not run the
-#     stale `setup.sh` (renamed to build-setup.sh upstream).
+# syntax=docker/dockerfile:1-labs
 
-FROM ubuntu:24.04
+### This is a full chipyard setup
 
-# Pin the Chipyard commit whose install-conda.sh is fetched; override with
-# --build-arg CHIPYARD_HASH=<sha>.
-ARG CHIPYARD_HASH=48f904ae
-ARG USERNAME=vscode
-ARG USER_UID=1000
-ARG USER_GID=1000
+# BUILD BASE FOR CI
 
-ENV DEBIAN_FRONTEND=noninteractive
-SHELL ["/bin/bash", "-c"]
+FROM ubuntu:24.04 AS base
+ARG CHIPYARD_REPO=https://github.com/ucb-bar/chipyard.git
+ARG CHIPYARD_REF=main
 
-# Host-level deps. Most of Chipyard's toolchain comes from conda; these cover
-# cloning, the conda installer, FireMarshal's cached-image unzip, depmod, a few
-# host-compiled helpers, plus basics expected inside a devcontainer.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates \
-        curl \
-        wget \
-        git \
-        sudo \
-        bc \
-        unzip \
-        build-essential \
-        kmod \
-        locales \
-        openssh-client \
-        less \
-        procps \
-        vim \
-    && locale-gen en_US.UTF-8 \
-    && rm -rf /var/lib/apt/lists/*
-ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+LABEL maintainer="https://groups.google.com/forum/#!forum/chipyard"
 
-# Create the non-root `vscode` user. ubuntu:24.04 ships an `ubuntu` user at
-# uid 1000, so remove it first to free the id, then add `vscode` with sudo.
-RUN userdel -r ubuntu 2>/dev/null || true \
-    && groupadd --gid ${USER_GID} ${USERNAME} \
-    && useradd --uid ${USER_UID} --gid ${USER_GID} -m -s /bin/bash ${USERNAME} \
-    && echo "${USERNAME} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/${USERNAME} \
-    && chmod 0440 /etc/sudoers.d/${USERNAME}
+SHELL ["/bin/bash", "-leo", "pipefail", "-c"]
 
-# Install conda via Chipyard's own canonical bootstrap (system-wide /opt/conda,
-# conda-build + libmamba solver + ucb-bar channel, conda init in /etc bashrc).
-# The script is fetched standalone at the pinned commit -- the rest of Chipyard
-# is bind-mounted from the host, not baked into the image.
-# Patch: `conda update conda` pulls 23.9.0, which renamed `experimental_solver`
-# to `solver` (conda 23.7+). The pinned script still uses the old key and fails
-# with `CondaValueError: Key 'experimental_solver' is not a known primitive parameter.`
-RUN curl -fsSL "https://raw.githubusercontent.com/ucb-bar/chipyard/${CHIPYARD_HASH}/.github/scripts/install-conda.sh" -o /tmp/install-conda.sh \
-    && sed -i 's/--set experimental_solver libmamba/--set solver libmamba/' /tmp/install-conda.sh \
-    && bash /tmp/install-conda.sh \
-    && rm /tmp/install-conda.sh
+ENV CONDA_INSTALL_DIR=/opt/conda
+ENV FORCE_NON_EC2=1
+ENV HOME=/home/ubuntu
+ENV JVM_OPTS=-Xmx3200m
+ENV LOGNAME=ubuntu
+ENV PATH="${CONDA_INSTALL_DIR}/bin:${PATH}"
+ENV USER=ubuntu
 
-# Hand conda to the non-root user so the build (which writes conda's pkg cache)
-# needs no sudo. The repo itself is bind-mounted and keeps its host ownership.
-RUN chown -R ${USER_UID}:${USER_GID} /opt/conda
+# Install host dependencies needed to clone Chipyard and bootstrap conda.
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    bc \
+    build-essential \
+    bzip2 \
+    ca-certificates \
+    curl \
+    findutils \
+    git \
+    gzip \
+    iputils-ping \
+    kmod \
+    make \
+    net-tools \
+    netcat-openbsd \
+    openssh-client \
+    openssh-server \
+    patch \
+    procps \
+    python3 \
+    sudo \
+    tar \
+    unzip \
+    xz-utils \
+    wget && \
+    rm -rf /var/lib/apt/lists/*
 
-ENV PATH=/opt/conda/bin:${PATH}
-USER ${USERNAME}
-WORKDIR /home/${USERNAME}/chipyard
+RUN if id -u ubuntu >/dev/null 2>&1; then \
+        usermod -o -u 0 -g 0 -d /home/ubuntu -s /bin/bash ubuntu; \
+    else \
+        useradd -o -u 0 -g 0 -d /home/ubuntu -s /bin/bash ubuntu; \
+    fi && \
+    mkdir -p /home/ubuntu && \
+    chown ubuntu:root "$(dirname "${CONDA_INSTALL_DIR}")" /home/ubuntu
 
-# Build is intentionally left to the user:
-#   conda activate base && ./build-setup.sh riscv-tools
-CMD ["/bin/bash"]
+USER ubuntu
+WORKDIR /home/ubuntu
+
+# Clone Chipyard. CHIPYARD_REF can be a branch, tag, commit SHA, PR number, or refs/pull/... ref.
+RUN git clone "${CHIPYARD_REPO}" chipyard && \
+    cd chipyard && \
+    if [[ "${CHIPYARD_REF}" =~ ^[0-9]+$ ]]; then \
+        git fetch origin "pull/${CHIPYARD_REF}/merge" && \
+        git checkout --detach FETCH_HEAD; \
+    elif [[ "${CHIPYARD_REF}" =~ ^refs/pull/[0-9]+/(head|merge)$ ]]; then \
+        git fetch origin "${CHIPYARD_REF}" && \
+        git checkout --detach FETCH_HEAD; \
+    else \
+        git checkout "${CHIPYARD_REF}"; \
+    fi && \
+    git rev-parse --short HEAD
+
+# Install Miniforge using the same bootstrap scheme as CI.
+RUN wget -O Miniforge3.sh "https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-$(uname)-$(uname -m).sh" && \
+    bash Miniforge3.sh -b -p "${CONDA_INSTALL_DIR}" && \
+    rm Miniforge3.sh && \
+    source "${CONDA_INSTALL_DIR}/etc/profile.d/conda.sh" && \
+    if [ -f "${CONDA_INSTALL_DIR}/etc/profile.d/mamba.sh" ]; then \
+        source "${CONDA_INSTALL_DIR}/etc/profile.d/mamba.sh"; \
+    fi && \
+    conda activate
+
+# BUILD IMAGE WITH TOOLCHAINS
+
+# Use above build as base
+FROM base AS base-with-tools
+
+# Conda environment and Chipyard submodules.
+RUN cd chipyard && \
+    git config --global --add safe.directory "*" && \
+    source "${CONDA_INSTALL_DIR}/etc/profile.d/conda.sh" && \
+    if [ -f "${CONDA_INSTALL_DIR}/etc/profile.d/mamba.sh" ]; then \
+        source "${CONDA_INSTALL_DIR}/etc/profile.d/mamba.sh"; \
+    fi && \
+    conda activate && \
+    ./build-setup.sh riscv-tools \
+      -s 3 -s 4 -s 5 -s 6 -s 7 -s 8 -s 9 -s 10 -s 11
+
+# Toolchain.
+RUN cd chipyard && \
+    source "${CONDA_INSTALL_DIR}/etc/profile.d/conda.sh" && \
+    conda activate && \
+    source /home/ubuntu/chipyard/env.sh && \
+    ./build-setup.sh riscv-tools \
+      -s 1 -s 2 -s 5 -s 6 -s 7 -s 8 -s 9 -s 10 -s 11
+
+# Scala compile.
+RUN cd chipyard && \
+    source "${CONDA_INSTALL_DIR}/etc/profile.d/conda.sh" && \
+    conda activate && \
+    source /home/ubuntu/chipyard/env.sh && \
+    ./build-setup.sh riscv-tools \
+      -s 1 -s 2 -s 3 -s 4 -s 6 -s 7 -s 8 -s 9 -s 10 -s 11
+
+# FireSim initialization.
+RUN cd chipyard && \
+    source "${CONDA_INSTALL_DIR}/etc/profile.d/conda.sh" && \
+    conda activate && \
+    source /home/ubuntu/chipyard/env.sh && \
+    ./build-setup.sh riscv-tools \
+      -s 1 -s 2 -s 3 -s 4 -s 5 -s 9 -s 10 -s 11
+
+# FireMarshal buildroot Linux.
+RUN --security=insecure cd chipyard && \
+    source "${CONDA_INSTALL_DIR}/etc/profile.d/conda.sh" && \
+    conda activate && \
+    source /home/ubuntu/chipyard/env.sh && \
+    ./build-setup.sh riscv-tools \
+      -s 1 -s 2 -s 3 -s 4 -s 5 -s 6 -s 7 -s 8 -s 10 -s 11
+
+# CIRCT.
+RUN cd chipyard && \
+    source "${CONDA_INSTALL_DIR}/etc/profile.d/conda.sh" && \
+    conda activate && \
+    source /home/ubuntu/chipyard/env.sh && \
+    ./build-setup.sh riscv-tools \
+      -s 1 -s 2 -s 3 -s 4 -s 5 -s 6 -s 7 -s 8 -s 9 -s 11
+
+# Finish setup and verify completion.
+RUN cd chipyard && \
+    source "${CONDA_INSTALL_DIR}/etc/profile.d/conda.sh" && \
+    conda activate && \
+    source /home/ubuntu/chipyard/env.sh && \
+    ./build-setup.sh riscv-tools \
+      -s 1 -s 2 -s 3 -s 4 -s 5 -s 6 -s 7 -s 8 -s 9 -s 10 && \
+    grep -F "Setup complete!" build-setup.log
+
+# Run script to set environment variables on entry
+ENTRYPOINT ["chipyard/scripts/entrypoint.sh"]
+
+# END IMAGE CUSTOMIZATIONS
+
+CMD ["/bin/sh"]

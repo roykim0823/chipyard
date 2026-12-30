@@ -10,7 +10,7 @@
     "dockerfile": "Dockerfile",
     "context": ".",
     "args": {
-      "CHIPYARD_HASH": "48f904ae"
+      "MINIFORGE_VERSION": "26.11.0-0"
     }
   },
   "remoteUser": "vscode",
@@ -30,9 +30,19 @@
   // /opt/Xilinx/licenses. Also bind the host user's ~/.Xilinx for Vivado's
   // per-user state. The ~/.Xilinx source must exist on the host
   // (`mkdir -p ~/.Xilinx`) or the container fails to start.
+  //
+  // The last two are Docker volumes that keep the Scala downloads (coursier's jars
+  // and JDK, and sbt's own Scala) when the container is rebuilt. The .bloop/ files
+  // in the repo survive a rebuild and point into these directories, so without the
+  // volumes Metals reports "Scala instance jar ... doesn't exist!" after each one.
+  // ${devcontainerId} gives every checkout its own volumes and stays the same
+  // across rebuilds. The Dockerfile creates both directories so that the volumes
+  // belong to the user, not root.
   "mounts": [
     "source=/opt/Xilinx,target=/opt/Xilinx,type=bind,readonly",
-    "source=${localEnv:HOME}/.Xilinx,target=/home/vscode/.Xilinx,type=bind"
+    "source=${localEnv:HOME}/.Xilinx,target=/home/vscode/.Xilinx,type=bind",
+    "source=chipyard-coursier-${devcontainerId},target=/home/vscode/.cache/coursier,type=volume",
+    "source=chipyard-sbt-${devcontainerId},target=/home/vscode/.sbt,type=volume"
   ],
   "remoteEnv": {
     "PATH": "${containerEnv:PATH}:/opt/Xilinx/Vivado/2025.2/bin",

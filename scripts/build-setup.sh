@@ -42,6 +42,8 @@ usage() {
     echo "  --conda-env-name NAME   : Optionally use a global conda env name instead of storing env in Chipyard directory"
     echo "  --github-token TOKEN    : Optionally use a Github token to download CIRCT"
 
+    echo "  --resume                : Continue a failed or interrupted setup, skipping the steps that already completed"
+
     echo "  --skip -s N             : Skip step N in the list above. Use multiple times to skip multiple steps ('-s N -s M ...')."
     echo "  --skip-conda            : Skip Conda initialization (step 1)"
     echo "  --skip-submodules       : Skip submodule initialization (step 2)"
@@ -65,6 +67,7 @@ SKIP_LIST=()
 BUILD_CIRCT=false
 GLOBAL_ENV_NAME=""
 GITHUB_TOKEN="null"
+RESUME=false
 
 # getopts does not support long options, and is inflexible
 while [ "$1" != "" ];
@@ -90,6 +93,8 @@ do
             GITHUB_TOKEN=${1} ;;
         -ud | --use-unpinned-deps )
             USE_UNPINNED_DEPS=true ;;
+        --resume)
+            RESUME=true ;;
         --skip | -s)
             shift
             SKIP_LIST+=(${1}) ;;
@@ -102,7 +107,7 @@ do
         --skip-ctags)
             SKIP_LIST+=(4) ;;
         --skip-precompile)
-            SKIP_LIST+=(5 6) ;;
+            SKIP_LIST+=(5 7) ;;
         --skip-firesim)
             SKIP_LIST+=(6 7) ;;
         --skip-marshal)
@@ -117,6 +122,11 @@ do
     esac
     shift
 done
+
+if [ "$RESUME" = true ] && [ -n "$GLOBAL_ENV_NAME" ]; then
+    error "--resume does not support --conda-env-name"
+    exit 1
+fi
 
 # return true if the arg is not found in the SKIP_LIST
 run_step() {
@@ -147,6 +157,45 @@ function exit_if_last_command_failed
     fi
 }
 
+# Completed steps are recorded inside the conda env, so deleting the env also
+# forgets them. The marker covers step 1 itself: it exists only while this script
+# is creating the conda envs, i.e. it means that they are incomplete.
+STEP_STAMP_DIR=$CYDIR/.conda-env/.chipyard-setup
+STEP1_MARKER=$(git rev-parse --absolute-git-dir)/build-setup-step1-in-progress
+function mark_step_done
+{
+    if [ -z "$GLOBAL_ENV_NAME" ] && [ -d "$CYDIR/.conda-env" ]; then
+        mkdir -p "$STEP_STAMP_DIR" && touch "$STEP_STAMP_DIR/step-$1"
+    fi
+}
+
+if [ "$RESUME" = true ]; then
+    if [ -e "$STEP_STAMP_DIR/step-1" ]; then
+        source $(conda info --base)/etc/profile.d/conda.sh &&
+        conda activate $CYDIR/.conda-env
+        if [ $? -ne 0 ] || [ -z "$RISCV" ]; then
+            die "Could not activate $CYDIR/.conda-env to resume the setup" 1
+        fi
+        for n in 1 2 3 4 5 6 7 8 9 10; do
+            if [ -e "$STEP_STAMP_DIR/step-$n" ]; then
+                echo "Resuming: step $n is already complete, skipping it"
+                SKIP_LIST+=($n)
+            fi
+        done
+    elif [ -e "$STEP1_MARKER" ]; then
+        echo "Resuming: step 1 did not finish, removing its incomplete conda environments"
+        rm -rf "$CYDIR/.conda-lock-env" "$CYDIR/.conda-env"
+    elif [ -d "$CYDIR/.conda-env" ]; then
+        die "$CYDIR/.conda-env has no record of completed steps, so --resume cannot be used. \`source env.sh\` and skip the completed steps with \`-s N\` instead." 1
+    fi
+fi
+
+# Check this now instead of failing in step 6. With the LFS filter configured (e.g. in a
+# ~/.gitconfig copied from another machine), git cannot check out FireSim's submodules.
+if run_step "6" && git config --get filter.lfs.process >/dev/null && ! command -v git-lfs >/dev/null; then
+    die "FireSim needs git-lfs, which is not installed. On Ubuntu: sudo apt-get update && sudo apt-get install -y git-lfs (or use --skip-firesim)" 1
+fi
+
 # add helper variable pointing to current chipyard top-level dir
 replace_content env.sh cy-dir-helper "CY_DIR=${CYDIR}"
 
@@ -170,12 +219,17 @@ if run_step "1"; then
     # check if directories already exist
     if [ -d $CONDA_LOCK_ENV_PATH ] || [ -d "$CYDIR/.conda-env" ]; then
         echo "Error: Conda environment directories already exist! Delete them before trying to recreate the \
-conda environment or \`source env.sh\` and skip this step with \`-s 1\`." >&2
+conda environment or \`source env.sh\` and skip this step with \`-s 1\`. If an earlier run of this script failed, \
+use \`--resume\`." >&2
         exit 1
     fi
+    if [ -z "$GLOBAL_ENV_NAME" ]; then
+        touch "$STEP1_MARKER"
+    fi
     
+    # python is pinned because conda-lock 2.5.7 crashes on python>=3.15 (sre_parse was removed)
     rm -rf $CONDA_LOCK_ENV_PATH &&
-    conda create -y -p $CONDA_LOCK_ENV_PATH -c conda-forge $(grep "conda-lock" $CONDA_REQS/chipyard-base.yaml | sed 's/^ \+-//') &&
+    conda create -y -p $CONDA_LOCK_ENV_PATH -c conda-forge $(grep "conda-lock" $CONDA_REQS/chipyard-base.yaml | sed 's/^ \+-//') python=3.12 &&
     source $(conda info --base)/etc/profile.d/conda.sh &&
     conda activate $CONDA_LOCK_ENV_PATH
     exit_if_last_command_failed
@@ -231,6 +285,9 @@ END_CONDA_ACTIVATE
 $CONDA_ACTIVATE_PREAMBLE
 conda activate $CONDA_ENV_NAME
 source $CYDIR/scripts/fix-open-files.sh"
+    exit_if_last_command_failed
+    mark_step_done 1
+    rm -f "$STEP1_MARKER"
 fi
 
 if [ -z ${CONDA_DEFAULT_ENV+x} ]; then
@@ -242,6 +299,7 @@ if run_step "2"; then
     begin_step "2" "Initializing Chipyard submodules"
     $CYDIR/scripts/init-submodules-no-riscv-tools.sh --full
     exit_if_last_command_failed
+    mark_step_done 2
 fi
 
 # build extra toolchain collateral (i.e. spike, pk, riscv-tests, libgloss)
@@ -258,6 +316,7 @@ if run_step "3"; then
     fi
     $CYDIR/scripts/build-toolchain-extra.sh $TOOLCHAIN_TYPE -p $PREFIX
     exit_if_last_command_failed
+    mark_step_done 3
 fi
 
 # run ctags for code navigation
@@ -265,6 +324,7 @@ if run_step "4"; then
     begin_step "4" "Running ctags for code navigation"
     $CYDIR/scripts/gen-tags.sh
     exit_if_last_command_failed
+    mark_step_done 4
 fi
 
 # precompile chipyard scala sources
@@ -275,6 +335,7 @@ if run_step "5"; then
     make launch-sbt SBT_COMMAND=";project tapeout; compile" &&
     popd
     exit_if_last_command_failed
+    mark_step_done 5
 fi
 
 # setup firesim
@@ -298,7 +359,12 @@ if run_step "6"; then
         )
         exit_if_last_command_failed
         popd
+        # step 7 only runs as part of step 6, so record them together
+        mark_step_done 6
+        mark_step_done 7
     fi
+else
+    echo " ========== SKIPPING STEPS 6-7: FireSim =========="
 fi
 
 # setup firemarshal
@@ -311,14 +377,23 @@ if run_step "8"; then
     # precompile firemarshal buildroot sources
     if run_step "9"; then
         begin_step "9" "Pre-compiling FireMarshal buildroot sources"
+        # FireMarshal ignores a missing cpio and builds Linux images that cannot boot
+        command -v cpio >/dev/null
+        if [ $? -ne 0 ]; then
+            die "cpio is not installed, FireMarshal needs it to build Linux images (e.g. sudo apt-get install cpio)" 1
+        fi
         source $CYDIR/scripts/fix-open-files.sh &&
         ./marshal $VERBOSE_FLAG build br-base.json &&
         ./marshal $VERBOSE_FLAG build bare-base.json
         exit_if_last_command_failed
+        # step 9 only runs as part of step 8, so record them together
+        mark_step_done 8
+        mark_step_done 9
     fi
     popd
     # Ensure FireMarshal CLI is on PATH in env.sh (idempotent)
-    replace_content env.sh build-setup-marshal "# line auto-generated by build-setup.sh\n__DIR=\"$CYDIR\"\nPATH=\\$__DIR/software/firemarshal:\\$PATH"
+    replace_content env.sh build-setup-marshal "# line auto-generated by build-setup.sh
+export PATH=\"$CYDIR/software/firemarshal:\$PATH\""
 fi
 
 if run_step "10"; then
@@ -349,6 +424,7 @@ if run_step "10"; then
 		-g $GITHUB_TOKEN
     fi
     exit_if_last_command_failed
+    mark_step_done 10
 fi
 
 

@@ -15,6 +15,9 @@ if ! conda-lock --version | grep $(grep "conda-lock" $REQS_DIR/chipyard-base.yam
   exit 1
 fi
 
+# conda-lock 2.5.7's built-in PyPI->conda name mapping URL is dead; use its new location
+PYPI_MAPPING_URL=https://raw.githubusercontent.com/conda-forge/conda-forge-bot-data/main/mappings/pypi/grayskull_pypi_mapping.json
+
 for TOOLCHAIN_TYPE in riscv-tools; do
     # note: lock file must end in .conda-lock.yml - see https://github.com/conda-incubator/conda-lock/issues/154
     LOCKFILE=$REQS_DIR/conda-lock-reqs/conda-requirements-$TOOLCHAIN_TYPE-linux-64.conda-lock.yml
@@ -23,6 +26,7 @@ for TOOLCHAIN_TYPE in riscv-tools; do
     conda-lock \
       --no-mamba \
       --no-micromamba \
+      --pypi_to_conda_lookup_file $PYPI_MAPPING_URL \
       -f "$REQS_DIR/chipyard-base.yaml" \
       -f "$REQS_DIR/chipyard-extended.yaml" \
       -f "$REQS_DIR/docs.yaml" \
@@ -36,6 +40,7 @@ for TOOLCHAIN_TYPE in riscv-tools; do
     conda-lock \
       --no-mamba \
       --no-micromamba \
+      --pypi_to_conda_lookup_file $PYPI_MAPPING_URL \
       -f "$REQS_DIR/chipyard-base.yaml" \
       -f "$REQS_DIR/docs.yaml" \
       -f "$REQS_DIR/$TOOLCHAIN_TYPE.yaml" \
