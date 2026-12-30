@@ -1,0 +1,24 @@
+diff --git a/include/gemmini.h b/include/gemmini.h
+index 1ccb0a8..e37cfd8 100644
+--- a/include/gemmini.h
++++ b/include/gemmini.h
+@@ -712,6 +712,11 @@ static void sp_tiled_matmul_ws(const elem_t * A, const elem_t * B,
+     act, a_spad_id, b_spad_id, false);
+ }
+ 
++// Profiling hook, run just before tiled_matmul_outer's first RoCC command.
++// A no-op unless the program defines it before including this header.
++#ifndef GEMMINI_HOOK_FIRST_ISSUE
++#define GEMMINI_HOOK_FIRST_ISSUE() do {} while (0)
++#endif
+ 
+ static void tiled_matmul_outer(size_t dim_I, size_t dim_J, size_t dim_K,
+         const elem_t* A, const elem_t* B,
+@@ -755,6 +760,7 @@ static void tiled_matmul_outer(size_t dim_I, size_t dim_J, size_t dim_K,
+   const size_t sizeof_D = low_D ? sizeof(elem_t) : sizeof(acc_t) ;
+   const size_t sizeof_C = full_C ? sizeof(acc_t) : sizeof(elem_t);
+ 
++  GEMMINI_HOOK_FIRST_ISSUE();
+   gemmini_extended_config_ex(dataflow, act & 3, 0, 1, a_transpose, b_transpose);
+   gemmini_extended_config_st(stride_C * sizeof_C, act & 3, scale);
+   gemmini_extended3_config_ld(stride_A * sizeof(elem_t), A_scale_factor, false, 0);
