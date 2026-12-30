@@ -144,7 +144,7 @@ cd chipyard
 git checkout dev_dn
 ./build-setup.sh riscv-tools
 ```
-- The build environment is this repository's devcontainer. See `dockerfiles/README.md` for how to use it.
+- The build environment is this repository's devcontainer. See `.devcontainer/README.md` for how to use it.
 
 ⚠️ **Caution**: FireMarshal builds need `/usr/bin/file` and `cpio`. Install them if missing:
 
