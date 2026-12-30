@@ -24,8 +24,8 @@ the container doesn't lose it.
 **In VS Code:** run "Dev Containers: Reopen in Container". Then, in a terminal:
 
 ```bash
-cd ~/chipyard
 conda activate base
+rm -rf .conda-env .conda-lock-env  # remove a preivous build artifacts
 ./build-setup.sh riscv-tools
 ```
 
@@ -129,14 +129,6 @@ rm .conda-env/.chipyard-setup/step-5
 ```
 
 Steps 6 and 7 belong together, and so do 8 and 9: delete both records.
-
-### Start over
-
-```bash
-conda activate base
-rm -rf .conda-env .conda-lock-env
-./build-setup.sh riscv-tools
-```
 
 ## 6. Troubleshooting
 
