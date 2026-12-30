@@ -95,11 +95,15 @@ spike tests/build/hello.riscv
 make -C sims/verilator -j16 CONFIG=RocketConfig run-binary BINARY=$PWD/tests/build/hello.riscv LOADMEM=1
 ```
 
-**Linux in QEMU.** Log in as `root`, leave with `poweroff`:
+**Linux in Spike** (about 30 seconds). Boots to `buildroot login:`:
 
 ```bash
-marshal launch br-base.json
+marshal launch --spike br-base.json
 ```
+
+Logging in there hangs, so stop at the prompt: press `Ctrl+C`, then type `q` and Enter.
+`marshal` then reports a failed job, which is expected. Without `--spike` it uses QEMU,
+which [doesn't work on this branch](#steps-8-and-9-firemarshal).
 
 ## 4. Daily use
 
@@ -224,6 +228,10 @@ The container image is old. Rebuild it, or install the tools in the current one:
 ```bash
 sudo apt-get update && sudo apt-get install -y kmod cpio
 ```
+
+**`network backend 'user' is not compiled into this binary`**
+Upstream's QEMU 8.2.0 package lacks the network support that `marshal launch` uses. Use
+`marshal launch --spike` instead.
 
 **Linux panics at boot: `VFS: Unable to mount root fs on unknown-block(0,0)`**
 The image was built without `cpio`, which FireMarshal doesn't report. Install it as above,
