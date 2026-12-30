@@ -1,0 +1,2 @@
+conv_run: [{'calls': ['conv_call'], 'rocc': 0, 'aux_rdcycle': 2, 'hook_rocc_before': [0, 0], 'ends': 1, 'ijump': 0}]
+

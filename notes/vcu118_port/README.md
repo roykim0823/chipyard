@@ -9,7 +9,9 @@
   ├── README.md                                     # this document
   ├── patches/
   │   ├── firemarshal-prototype-buildroot-config.patch   # 7.2 Step 0
+  │   ├── gemmini-rocc-tests-prof-hook.patch             # profiling only (profiling/README.md 3)
   │   └── opensbi-sbi_pmu-keep-cy-ir.patch               # 7.2 Step 0
+  ├── profiling/                                    # Gemmini profiling drivers and tools (profiling/README.md)
   └── uart_tsi.py                                   # board host tool: bare-metal over UART-TSI, Linux boot request (6.3)
   ```
 - **Bitstream:** One bitstream, **`GemminiVCU118DualBootConfig`**, runs both the bare-metal and the Linux tests. It is not distributed; build it yourself (chapter 4). The test board's configuration flash holds this bitstream (5.2).
